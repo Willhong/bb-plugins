@@ -43,8 +43,8 @@ function healthyResponse(): RawUsageResponse {
         },
       ],
     },
-    claudeCode: { status: "expired" },
-    cursor: { status: "unauthenticated" },
+    "claude-code": { status: "expired" },
+    "acp-cursor": { status: "unauthenticated" },
   };
 }
 
@@ -122,13 +122,13 @@ test("normalizes providers in stable order with every usage window", () => {
 test("normalizes not-installed and provider-error states", () => {
   const response: RawUsageResponse = {
     codex: { status: "not_installed" },
-    claudeCode: {
+    "claude-code": {
       status: "error",
       message: "Provider timed out",
       planLabel: "Max",
       accountEmail: "account@example.com",
     },
-    cursor: { status: "expired" },
+    "acp-cursor": { status: "expired" },
   };
 
   const snapshot = normalizeUsage(response, { id: null, name: null });

@@ -41,8 +41,12 @@ export type RawProviderUsage =
 
 export interface RawUsageResponse {
   codex: RawProviderUsage;
-  claudeCode: RawProviderUsage;
-  cursor: RawProviderUsage;
+  "claude-code"?: RawProviderUsage;
+  "acp-cursor"?: RawProviderUsage;
+  /** SDK <=0.4.6 compatibility. */
+  claudeCode?: RawProviderUsage;
+  /** SDK <=0.4.6 compatibility. */
+  cursor?: RawProviderUsage;
 }
 
 export interface UsageWindow {
@@ -74,18 +78,48 @@ export interface UsageSnapshot {
 
 interface ProviderDefinition {
   id: ProviderId;
+  usageKeys: readonly (keyof RawUsageResponse)[];
   name: string;
   loginCommand: string;
 }
 
 const PROVIDERS: readonly ProviderDefinition[] = [
-  { id: "codex", name: "Codex", loginCommand: "codex login" },
-  { id: "claudeCode", name: "Claude Code", loginCommand: "claude" },
-  { id: "cursor", name: "Cursor", loginCommand: "cursor-agent login" },
+  {
+    id: "codex",
+    usageKeys: ["codex"],
+    name: "Codex",
+    loginCommand: "codex login",
+  },
+  {
+    id: "claudeCode",
+    usageKeys: ["claude-code", "claudeCode"],
+    name: "Claude Code",
+    loginCommand: "claude",
+  },
+  {
+    id: "cursor",
+    usageKeys: ["acp-cursor", "cursor"],
+    name: "Cursor",
+    loginCommand: "cursor-agent login",
+  },
 ];
 
 export const REQUEST_ERROR_MESSAGE =
   "Usage could not be loaded. Check the agent session and try again.";
+
+function rawUsageForProvider(
+  response: RawUsageResponse,
+  provider: ProviderDefinition,
+): RawProviderUsage {
+  for (const key of provider.usageKeys) {
+    const usage = response[key];
+    if (usage !== undefined) return usage;
+  }
+  return {
+    status: "error",
+    message: `${provider.name} usage is missing from the host response.`,
+  };
+}
 
 export function clampPercent(value: number): number {
   if (!Number.isFinite(value)) {
@@ -171,7 +205,7 @@ export function normalizeUsage(
     fetchedAt: fetchedAt.toISOString(),
     host,
     providers: PROVIDERS.map((provider) =>
-      normalizeProvider(provider, response[provider.id]),
+      normalizeProvider(provider, rawUsageForProvider(response, provider)),
     ),
   };
 }
