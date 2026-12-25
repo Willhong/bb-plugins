@@ -1,30 +1,5 @@
-.usage-tracker-sidebar {
-  --usage-sidebar-width: 11.75rem;
-  --usage-sidebar-surface: var(--sidebar, var(--background));
-  --usage-sidebar-raised: var(--popover, var(--card));
-  --usage-sidebar-text: var(--sidebar-foreground, var(--foreground));
-  --usage-sidebar-muted: var(--muted-foreground);
-  --usage-sidebar-line: var(--sidebar-border, var(--border));
-  --usage-sidebar-hover: var(--sidebar-accent, var(--muted));
-  --usage-sidebar-focus: var(--sidebar-ring, var(--ring));
-  --usage-sidebar-claude: #d97757;
-  --usage-sidebar-antigravity: #4285f4;
-
-  position: relative;
-  width: var(--usage-sidebar-width);
-  min-width: 0;
-  max-width: var(--usage-sidebar-width);
-  flex: 0 1 var(--usage-sidebar-width);
-  align-self: center;
-  margin-left: auto;
-  container-type: inline-size;
-  color: var(--usage-sidebar-text);
-  font-family: inherit;
-  font-variant-numeric: tabular-nums;
-}
-
+.usage-tracker-sidebar,
 .usage-tracker-sidebar__overlay {
-  --usage-sidebar-width: 11.75rem;
   --usage-sidebar-surface: var(--sidebar, var(--background, #202020));
   --usage-sidebar-raised: var(--popover, var(--card, #191919));
   --usage-sidebar-text: var(--sidebar-foreground, var(--foreground, #e6e6e6));
@@ -40,6 +15,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+.usage-tracker-sidebar {
+  --usage-sidebar-width: 11.75rem;
+
+  position: relative;
+  width: var(--usage-sidebar-width);
+  min-width: 0;
+  max-width: var(--usage-sidebar-width);
+  flex: 0 1 var(--usage-sidebar-width);
+  align-self: center;
+  margin-left: auto;
+  container-type: inline-size;
+}
 
 .usage-tracker-sidebar[data-provider-count="1"] {
   --usage-sidebar-width: 6.5rem;

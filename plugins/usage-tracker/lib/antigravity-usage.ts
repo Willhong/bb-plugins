@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { number, record, text, type RecordValue } from "./json-value.ts";
 import { clampPercent, type ProviderUsage, type UsageWindow } from "./usage.ts";
 
 const execFileAsync = promisify(execFile);
@@ -25,22 +26,6 @@ export interface AntigravityUsageOptions {
   fetch?: typeof fetch;
   refreshAuth?: () => Promise<void>;
   readKeychainRaw?: () => Promise<string | null>;
-}
-
-type RecordValue = Record<string, unknown>;
-
-function record(value: unknown): RecordValue {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as RecordValue)
-    : {};
-}
-
-function text(value: unknown): string | null {
-  return typeof value === "string" && value.trim() ? value.trim() : null;
-}
-
-function finiteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 interface StoredOAuthToken {
@@ -167,7 +152,7 @@ export function parseAntigravityQuotaWindows(
   for (const [modelId, rawModel] of Object.entries(models)) {
     const model = record(rawModel);
     const quotaInfo = record(model.quotaInfo);
-    const remainingFraction = finiteNumber(quotaInfo.remainingFraction);
+    const remainingFraction = number(quotaInfo.remainingFraction);
     const resetTime = text(quotaInfo.resetTime);
     if (remainingFraction === null || resetTime === null) continue;
 
@@ -211,7 +196,7 @@ export function parseAntigravityQuotaWindows(
     let addedForGroup = false;
     for (const rawBucket of buckets) {
       const bucket = record(rawBucket);
-      const remainingFraction = finiteNumber(bucket.remainingFraction);
+      const remainingFraction = number(bucket.remainingFraction);
       // Skip the retired 5-hour buckets; only weekly limits count now.
       if (remainingFraction === null || classifyBucketWindow(bucket) !== "weekly") continue;
 

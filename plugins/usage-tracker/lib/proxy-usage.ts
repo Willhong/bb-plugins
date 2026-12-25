@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { number, record, text, type RecordValue } from "./json-value.ts";
 import type { ProviderId, ProviderUsage, UsageAccount, UsageWindow } from "./usage.ts";
 import { clampPercent } from "./usage.ts";
 
@@ -9,18 +10,6 @@ export interface ProxyUsageOptions {
   /** Optional server-local JSON file containing managementKey. Never reads OAuth tokens. */
   credentialsFile?: string;
   fetch?: typeof fetch;
-}
-
-type RecordValue = Record<string, unknown>;
-function record(value: unknown): RecordValue {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? value as RecordValue : {};
-}
-function text(value: unknown): string | null {
-  return typeof value === "string" && value.trim() ? value.trim() : null;
-}
-function number(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 function quotaWindows(payload: RecordValue, now: Date): UsageWindow[] {
