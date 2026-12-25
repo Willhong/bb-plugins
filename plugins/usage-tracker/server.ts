@@ -5,6 +5,7 @@ import { loadUsageSnapshot } from "./lib/load-usage.ts";
 import {
   enabledSidebarProviderIds,
   SIDEBAR_PROVIDER_IDS,
+  type SidebarProviderId,
 } from "./lib/preferences.ts";
 import { PROVIDER_IDS } from "./lib/usage.ts";
 const costSchema = z
@@ -63,7 +64,12 @@ export const usageRpcContract = defineRpcContract({
   },
   getUsage: {
     input: z
-      .object({ threadId: z.string().trim().min(1).nullable(), force: z.boolean().optional() })
+      .object({
+        threadId: z.string().trim().min(1).nullable(),
+        /** Loads only this provider. Omit it to load every known provider. */
+        providerId: z.enum(SIDEBAR_PROVIDER_IDS).optional(),
+        force: z.boolean().optional(),
+      })
       .strict(),
     output: z
       .object({
@@ -90,21 +96,21 @@ type UsageSettings = {
   enableAntigravity: boolean;
 };
 
-export function createUsageCache<T>(loader: (threadId: string | null, config: UsageSettings) => Promise<T>, now = Date.now) {
+export function createUsageCache<T>(loader: (threadId: string | null, config: UsageSettings, providerId?: SidebarProviderId) => Promise<T>, now = Date.now) {
   const cache = new Map<string, { snapshot: T; cachedAt: number }>();
   const inFlight = new Map<string, Promise<T>>();
 
-  return (threadId: string | null, config: UsageSettings, force = false): Promise<T> => {
+  return (threadId: string | null, config: UsageSettings, force = false, providerId?: SidebarProviderId): Promise<T> => {
     // Hash settings so the management secret is not retained in map keys.
     const fingerprint = createHash("sha256").update(JSON.stringify([
       config.codexProxyUrl, config.proxyManagementKey,
       config.proxyCredentialsFile, config.enableAntigravity,
     ])).digest("hex");
-    const key = JSON.stringify([threadId ?? "", fingerprint]);
+    const key = JSON.stringify([threadId ?? "", fingerprint, providerId ?? ""]);
     const refresh = (): Promise<T> => {
       const existing = inFlight.get(key);
       if (existing) return existing;
-      const pending = Promise.resolve().then(() => loader(threadId, config)).then((snapshot) => {
+      const pending = Promise.resolve().then(() => loader(threadId, config, providerId)).then((snapshot) => {
         cache.delete(key);
         cache.set(key, { snapshot, cachedAt: now() });
         if (cache.size > 32) cache.delete(cache.keys().next().value!);
@@ -166,10 +172,11 @@ export default function plugin(bb: BbPluginApi) {
     },
   });
 
-  const getCachedUsage = createUsageCache((threadId, config) => loadUsageSnapshot(
+  const getCachedUsage = createUsageCache((threadId, config, providerId) => loadUsageSnapshot(
     bb.sdk, threadId, new Date(),
     { baseUrl: config.codexProxyUrl, managementKey: config.proxyManagementKey, credentialsFile: config.proxyCredentialsFile },
     config.enableAntigravity ? {} : false,
+    providerId,
   ));
 
   bb.rpc.register(usageRpcContract, {
@@ -178,9 +185,9 @@ export default function plugin(bb: BbPluginApi) {
         enabledProviderIds: enabledSidebarProviderIds(await settings.get()),
       };
     },
-    async getUsage({ threadId, force }) {
+    async getUsage({ threadId, providerId, force }) {
       const config = await settings.get();
-      return getCachedUsage(threadId, config, force);
+      return getCachedUsage(threadId, config, force, providerId);
     },
   });
 }

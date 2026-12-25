@@ -14,6 +14,12 @@ All notable changes to Usage Tracker are documented here.
   Shows enabled accounts, plans, quota groups, and resets without local Codex
   login or copying provider tokens. Management credentials stay on the server.
 
+### Changed
+
+- The sidebar loads Claude Code, Codex, and Antigravity separately and no longer
+  waits for other installed providers. One slow or failing provider no longer
+  delays the others.
+
 ### Fixed
 
 - Restore the original collapsed sidebar footprint and spacing while keeping

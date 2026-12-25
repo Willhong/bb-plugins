@@ -90,7 +90,8 @@ export interface UsageSnapshot {
 
 interface ProviderDefinition {
   id: ProviderId;
-  usageKeys: readonly (keyof RawUsageResponse)[];
+  /** bb's current provider id first, then keys used by older bb releases. */
+  usageKeys: readonly [keyof RawUsageResponse, ...(keyof RawUsageResponse)[]];
   name: string;
   loginCommand: string;
 }
@@ -118,6 +119,13 @@ const PROVIDERS: readonly ProviderDefinition[] = [
 
 export const REQUEST_ERROR_MESSAGE =
   "Usage could not be loaded. Check the agent session and try again.";
+
+/** The id bb uses for this provider, e.g. in `usageLimits({ providerId })`. */
+export function bbProviderId(providerId: ProviderId): string {
+  const provider = PROVIDERS.find((candidate) => candidate.id === providerId);
+  if (provider === undefined) throw new Error(`Unknown provider: ${providerId}`);
+  return provider.usageKeys[0];
+}
 
 function rawUsageForProvider(
   response: RawUsageResponse,
@@ -212,11 +220,14 @@ export function normalizeUsage(
   response: RawUsageResponse,
   host: UsageSnapshot["host"],
   fetchedAt = new Date(),
+  providerId?: ProviderId,
 ): UsageSnapshot {
   return {
     fetchedAt: fetchedAt.toISOString(),
     host,
-    providers: PROVIDERS.map((provider) =>
+    providers: PROVIDERS.filter(
+      (provider) => providerId === undefined || provider.id === providerId,
+    ).map((provider) =>
       normalizeProvider(provider, rawUsageForProvider(response, provider)),
     ),
   };

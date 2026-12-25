@@ -1,8 +1,10 @@
 import {
   formatUsedPercent,
   type ProviderUsage,
+  type UsageSnapshot,
   type UsageWindow,
 } from "./usage.ts";
+import { SIDEBAR_PROVIDER_IDS } from "./preferences.ts";
 
 export interface SidebarUsageWindows {
   fiveHour: UsageWindow | null;
@@ -170,6 +172,22 @@ export function mergeLastKnownWindows(
   }
 
   return { ...current, windows };
+}
+
+/** Applies the providers in `current` and keeps the other sidebar providers. */
+export function mergeSnapshot(
+  current: UsageSnapshot,
+  previous: UsageSnapshot | null,
+): UsageSnapshot {
+  return {
+    ...current,
+    providers: SIDEBAR_PROVIDER_IDS.flatMap((providerId) => {
+      const before = previous?.providers.find(({ id }) => id === providerId);
+      const after = current.providers.find(({ id }) => id === providerId);
+      if (after !== undefined) return [mergeLastKnownWindows(after, before)];
+      return before === undefined ? [] : [before];
+    }),
+  };
 }
 
 export function selectedUsageAccount(provider: ProviderUsage, preferredId?: string) {

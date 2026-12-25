@@ -60,3 +60,12 @@ test("each relevant settings change and thread uses a separate cache", async () 
   await get("thread", config);
   assert.equal(calls, 6);
 });
+
+test("a hanging provider does not hold back or replace another provider's entry", async () => {
+  const get = createUsageCache((_threadId, _config, providerId) =>
+    providerId === "codex" ? new Promise<string>(() => {}) : Promise.resolve(String(providerId)));
+  void get(null, config, false, "codex");
+  assert.equal(await get(null, config, false, "claudeCode"), "claudeCode");
+  assert.equal(await get(null, config, false, "antigravity"), "antigravity");
+  assert.equal(await get(null, config), "undefined");
+});
