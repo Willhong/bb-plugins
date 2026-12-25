@@ -9,8 +9,6 @@ All notable changes to Usage Tracker are documented here.
 - The sidebar loads Claude Code and Codex separately and no longer waits for
   other installed providers. One slow or failing provider no longer delays
   the other.
-- Hidden windows no longer poll for preference changes. They sync as soon as
-  they become visible.
 
 ## 0.1.2 - 2026-08-17
 
