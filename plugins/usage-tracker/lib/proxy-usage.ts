@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { number, record, text, type RecordValue } from "./json-value.ts";
 import type { ProviderId, ProviderUsage, UsageAccount, UsageWindow } from "./usage.ts";
 import { clampPercent } from "./usage.ts";
 
@@ -11,19 +12,7 @@ export interface ProxyUsageOptions {
   fetch?: typeof fetch;
 }
 
-type RecordValue = Record<string, unknown>;
-function record(value: unknown): RecordValue {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? value as RecordValue : {};
-}
-function text(value: unknown): string | null {
-  return typeof value === "string" && value.trim() ? value.trim() : null;
-}
-function number(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function quotaWindows(payload: RecordValue, identity: string, now: Date): UsageWindow[] {
+function quotaWindows(payload: RecordValue, now: Date): UsageWindow[] {
   const windows: UsageWindow[] = [];
   const append = (limit: unknown, group: string) => {
     const rate = record(limit);
@@ -41,7 +30,7 @@ function quotaWindows(payload: RecordValue, identity: string, now: Date): UsageW
         : resetAfter !== null ? now.getTime() + resetAfter * 1000 : null;
       const reset = resetMs === null ? null : new Date(resetMs);
       windows.push({
-        label: [identity, group, label].filter(Boolean).join(" · "),
+        label: `${group} · ${label}`,
         usedPercent: used,
         barPercent: clampPercent(used),
         resetsAt: reset !== null && Number.isFinite(reset.getTime()) ? reset.toISOString() : null,
@@ -116,7 +105,7 @@ const codexSpec: ProxyProviderSpec = {
   },
   parse: (account, payload, now) => ({
     planLabel: text(payload.plan_type) ?? text(record(account.id_token).plan_type),
-    windows: quotaWindows(payload, "", now),
+    windows: quotaWindows(payload, now),
   }),
 };
 

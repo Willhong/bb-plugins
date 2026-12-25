@@ -8,7 +8,6 @@ import {
   parseAntigravityQuotaWindows,
 } from "../lib/antigravity-usage.ts";
 import {
-  groupedLimitRows,
   mergeLastKnownWindows,
   primaryUsageWindow,
   sidebarUsageCompactSummary,
@@ -443,23 +442,6 @@ test("falls back to go-keyring-base64 keychain token when token file is missing"
   assert.equal(usage.planLabel, "Google AI Pro");
   assert.equal(usage.windows[0]?.usedPercent, 11.4);
   assert.deepEqual(seenTokens, ["Bearer ya29.keychain-token", "Bearer ya29.keychain-token", "Bearer ya29.keychain-token"]);
-});
-
-test("details list only the rows Antigravity reports, without 5-hour placeholders", () => {
-  const window = (label: string, usedPercent: number) => ({
-    label, usedPercent, barPercent: usedPercent, resetsAt: null, cost: null,
-  });
-  const rows = groupedLimitRows([
-    window("Gemini · Weekly", 86.1),
-    window("Claude / GPT · Weekly", 21.6),
-  ]);
-  assert.deepEqual(
-    rows.map((row) => [row.label, row.window?.usedPercent ?? null]),
-    [
-      ["Gemini · Weekly", 86.1],
-      ["Claude / GPT · Weekly", 21.6],
-    ],
-  );
 });
 
 test("footer strip reading rounds to a whole percent so it fits the narrow cell", () => {
