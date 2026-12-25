@@ -1,0 +1,14 @@
+{
+  "name": "bb-plugin-evals",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "replay": "node run.mjs --replay",
+    "eval": "node run.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": { "node": ">=22.19.0" },
+  "devDependencies": { "tsx": "^4.20.6" }
+}
