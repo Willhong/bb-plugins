@@ -2,6 +2,14 @@
 
 All notable changes to Usage Tracker are documented here.
 
+## Unreleased
+
+### Changed
+
+- The sidebar loads Claude Code and Codex separately and no longer waits for
+  other installed providers. One slow or failing provider no longer delays
+  the other.
+
 ## 0.1.2 - 2026-08-17
 
 ### Changed

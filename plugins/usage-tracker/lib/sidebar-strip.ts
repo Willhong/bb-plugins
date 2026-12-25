@@ -12,16 +12,18 @@ import {
 } from "./preferences.ts";
 import { providerMark } from "./provider-marks.ts";
 import {
-  mergeLastKnownWindows,
+  mergeSnapshot,
   sidebarUsagePrimarySummary,
   sidebarUsageSummary,
   sidebarUsageWindows,
 } from "./sidebar-usage.ts";
+import { createUsageLoader } from "./usage-loader.ts";
 
 const ROOT_ATTRIBUTE = "data-usage-tracker-sidebar";
 const CACHE_KEY = "bb:usage-tracker:sidebar:last-known";
 const PREFERENCES_CACHE_KEY = "bb:usage-tracker:sidebar:enabled-providers";
 const AUTO_REFRESH_MS = 5 * 60_000;
+const STALE_AFTER_MS = 60_000;
 const PREFERENCES_REFRESH_MS = 5_000;
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 
@@ -159,21 +161,6 @@ function cacheProviderIds(providerIds: readonly SidebarProviderId[]): void {
   }
 }
 
-function mergeSnapshot(
-  current: UsageSnapshot,
-  previous: UsageSnapshot | null,
-): UsageSnapshot {
-  return {
-    ...current,
-    providers: current.providers.map((provider) =>
-      mergeLastKnownWindows(
-        provider,
-        previous?.providers.find((candidate) => candidate.id === provider.id),
-      ),
-    ),
-  };
-}
-
 function progressRail(window: UsageWindow | null): HTMLSpanElement {
   const rail = element("span", "usage-tracker-sidebar__rail");
   const fill = element("span", "usage-tracker-sidebar__fill");
@@ -278,11 +265,7 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
   let snapshot = readCachedSnapshot();
   let enabledProviderIds = readCachedProviderIds();
   let selectedProviderId: SidebarProviderId | null = null;
-  let isLoading = false;
   let isLoadingPreferences = false;
-  let lastError: string | null = null;
-  let lastLoadedAt = 0;
-  let requestController: AbortController | null = null;
   let preferencesRequestController: AbortController | null = null;
   let ensureFrame: number | null = null;
   let disposed = false;
@@ -335,7 +318,10 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
       const reading = element(
         "span",
         "usage-tracker-sidebar__reading",
-        isLoading && snapshot === null ? "…" : sidebarUsagePrimarySummary(provider),
+        loader.isLoading(providerId) &&
+          !snapshot?.providers.some(({ id }) => id === providerId)
+          ? "…"
+          : sidebarUsagePrimarySummary(provider),
       );
       button.append(mark, progressRail(primaryWindow), reading);
       button.addEventListener("click", () => {
@@ -346,6 +332,10 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
       strip.append(button);
     }
 
+    const isLoading = enabledProviderIds.some(loader.isLoading);
+    const lastError =
+      enabledProviderIds.map(loader.error).find((error) => error !== null) ??
+      null;
     const refresh = element("button", "usage-tracker-sidebar__refresh");
     refresh.type = "button";
     refresh.disabled = isLoading;
@@ -357,7 +347,7 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
     );
     refresh.title = lastError ?? "Refresh agent usage";
     refresh.append(refreshGlyph());
-    refresh.addEventListener("click", () => void load());
+    refresh.addEventListener("click", () => loader.load(enabledProviderIds));
     strip.append(refresh);
     content.push(strip);
     root.replaceChildren(...content);
@@ -388,44 +378,31 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
     });
   };
 
-  const load = async (): Promise<void> => {
-    if (isLoading || disposed) return;
-    isLoading = true;
-    lastError = null;
-    render();
-    requestController = new AbortController();
-    const abortRequest = () => requestController?.abort();
-    signal.addEventListener("abort", abortRequest, { once: true });
-
-    try {
+  const loader = createUsageLoader({
+    async fetchUsage(providerId, requestSignal) {
       const response = await fetch(
         "/api/v1/plugins/usage-tracker/rpc/getUsage",
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ threadId: null }),
+          body: JSON.stringify({ threadId: null, providerId }),
           credentials: "same-origin",
-          signal: requestController.signal,
+          signal: requestSignal,
         },
       );
       const payload = (await response.json()) as RpcEnvelope<UsageSnapshot>;
       if (!response.ok || !payload.ok || payload.result === undefined) {
         throw new Error(payload.error?.message ?? "Usage is unavailable.");
       }
-      snapshot = mergeSnapshot(payload.result, snapshot);
+      return payload.result;
+    },
+    onUsage(usage) {
+      snapshot = mergeSnapshot(usage, snapshot);
       cacheSnapshot(snapshot);
-      lastLoadedAt = Date.now();
-    } catch (error) {
-      if (!requestController.signal.aborted) {
-        lastError = error instanceof Error ? error.message : "Usage is unavailable.";
-      }
-    } finally {
-      signal.removeEventListener("abort", abortRequest);
-      requestController = null;
-      isLoading = false;
-      render();
-    }
-  };
+    },
+    onChange: () => render(),
+  });
+  signal.addEventListener("abort", () => loader.dispose(), { once: true });
 
   const syncPreferences = async (): Promise<void> => {
     if (isLoadingPreferences || disposed) return;
@@ -451,7 +428,7 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
       const nextProviderIds = SIDEBAR_PROVIDER_IDS.filter((providerId) =>
         payload.result?.enabledProviderIds.includes(providerId),
       );
-      const newlyEnabled = nextProviderIds.some(
+      const newlyEnabled = nextProviderIds.filter(
         (providerId) => !enabledProviderIds.includes(providerId),
       );
       const changed =
@@ -470,7 +447,7 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
       }
       cacheProviderIds(enabledProviderIds);
       render();
-      if (newlyEnabled) void load();
+      loader.load(newlyEnabled);
     } catch {
       // Keep the last-known preference while the local server reconnects.
     } finally {
@@ -483,17 +460,24 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
   const observer = new MutationObserver(scheduleEnsureMounted);
   observer.observe(document.documentElement, { childList: true, subtree: true });
   ensureMounted();
-  void load();
+  loader.load(enabledProviderIds);
   void syncPreferences();
 
-  const refreshInterval = window.setInterval(() => void load(), AUTO_REFRESH_MS);
+  const refreshInterval = window.setInterval(
+    () => loader.load(enabledProviderIds),
+    AUTO_REFRESH_MS,
+  );
   const preferencesRefreshInterval = window.setInterval(
     () => void syncPreferences(),
     PREFERENCES_REFRESH_MS,
   );
   const refreshIfStale = (): void => {
     void syncPreferences();
-    if (Date.now() - lastLoadedAt > 60_000) void load();
+    loader.load(
+      enabledProviderIds.filter((providerId) =>
+        loader.isStale(providerId, STALE_AFTER_MS),
+      ),
+    );
   };
   window.addEventListener("focus", refreshIfStale, { signal });
   document.addEventListener(
@@ -536,7 +520,7 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
     if (ensureFrame !== null) cancelAnimationFrame(ensureFrame);
     window.clearInterval(refreshInterval);
     window.clearInterval(preferencesRefreshInterval);
-    requestController?.abort();
+    loader.dispose();
     preferencesRequestController?.abort();
     root?.remove();
     root = null;

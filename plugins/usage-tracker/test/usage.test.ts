@@ -14,14 +14,21 @@ import {
   normalizeUsage,
   providerStatusLabel,
   type RawUsageResponse,
+  type UsageSnapshot,
 } from "../lib/usage.ts";
 import {
   mergeLastKnownWindows,
+  mergeSnapshot,
   sidebarUsagePrimarySummary,
   sidebarUsageSummary,
   sidebarUsageWindows,
 } from "../lib/sidebar-usage.ts";
-import { enabledSidebarProviderIds } from "../lib/preferences.ts";
+import {
+  enabledSidebarProviderIds,
+  SIDEBAR_PROVIDER_IDS,
+  type SidebarProviderId,
+} from "../lib/preferences.ts";
+import { createUsageLoader } from "../lib/usage-loader.ts";
 
 function healthyResponse(): RawUsageResponse {
   return {
@@ -153,7 +160,7 @@ test("clamps progress geometry and rejects non-finite values", () => {
   assert.throws(() => clampPercent(Number.NaN), /finite/);
 
   const response = healthyResponse();
-  if (response.codex.status !== "ok") assert.fail("codex fixture must be healthy");
+  if (response.codex?.status !== "ok") assert.fail("codex fixture must be healthy");
   response.codex.windows[0]!.usedPercent = Number.POSITIVE_INFINITY;
   assert.throws(
     () => normalizeUsage(response, { id: null, name: null }),
@@ -279,7 +286,7 @@ test("omits host override for primary-machine fallback", async () => {
   });
 
   const snapshot = await loadUsageSnapshot(sdk, "thr_1");
-  assert.deepEqual(calls, [undefined]);
+  assert.deepEqual(calls, [{}]);
   assert.deepEqual(snapshot.host, { id: null, name: null });
 });
 
@@ -300,7 +307,7 @@ test("loads the primary machine directly for the sidebar strip", async () => {
   });
 
   const snapshot = await loadUsageSnapshot(sdk, null);
-  assert.deepEqual(calls, [undefined]);
+  assert.deepEqual(calls, [{}]);
   assert.deepEqual(snapshot.host, { id: null, name: null });
 });
 
@@ -322,4 +329,164 @@ test("propagates thread and request-level usage failures", async () => {
     },
   });
   await assert.rejects(() => loadUsageSnapshot(usageFailure, "thr_1"), /usage unavailable/);
+});
+
+test("asks bb only for the requested provider and returns only that one", async () => {
+  const calls: Array<{ hostId?: string; providerId?: string } | undefined> = [];
+  const all = healthyResponse();
+  const sdk = makeSdk({
+    system: {
+      async usageLimits(args) {
+        calls.push(args);
+        const key = args?.providerId as keyof RawUsageResponse;
+        return { [key]: all[key] };
+      },
+    },
+  });
+
+  const snapshots = await Promise.all(
+    SIDEBAR_PROVIDER_IDS.map((providerId) =>
+      loadUsageSnapshot(sdk, null, new Date(), providerId),
+    ),
+  );
+  assert.deepEqual(calls, [{ providerId: "claude-code" }, { providerId: "codex" }]);
+  assert.deepEqual(
+    snapshots.map(({ providers }) => providers.map(({ id, status }) => [id, status])),
+    [[["claudeCode", "expired"]], [["codex", "ok"]]],
+  );
+});
+
+test("picks the requested provider when an older bb returns all of them", async () => {
+  const sdk = makeSdk({
+    system: {
+      async usageLimits() {
+        return {
+          codex: { status: "not_installed" },
+          claudeCode: { status: "expired" },
+          cursor: { status: "unauthenticated" },
+        };
+      },
+    },
+  });
+  const snapshot = await loadUsageSnapshot(sdk, null, new Date(), "claudeCode");
+  assert.deepEqual(
+    snapshot.providers.map(({ id, status }) => [id, status]),
+    [["claudeCode", "expired"]],
+  );
+});
+
+test("merges one provider without dropping or blanking the other", () => {
+  const host = { id: null, name: null };
+  const previous = normalizeUsage(healthyResponse(), host);
+  const failedCodex = normalizeUsage(
+    { codex: { status: "error", message: "Rate limited" } },
+    host,
+    new Date(),
+    "codex",
+  );
+
+  const merged = mergeSnapshot(failedCodex, previous);
+  assert.deepEqual(
+    merged.providers.map(({ id, status }) => [id, status]),
+    [["claudeCode", "expired"], ["codex", "error"]],
+  );
+  assert.equal(sidebarUsageSummary(merged.providers[1]!), "120% 5h · 17.3% wk");
+  assert.deepEqual(
+    mergeSnapshot(failedCodex, null).providers.map(({ id }) => id),
+    ["codex"],
+  );
+});
+
+interface PendingRequest {
+  providerId: SidebarProviderId;
+  signal: AbortSignal;
+  resolve(): void;
+  reject(error: Error): void;
+}
+
+function makeLoader() {
+  const requests: PendingRequest[] = [];
+  const shown: string[] = [];
+  const clock = { now: 1_000_000 };
+  let changes = 0;
+  const loader = createUsageLoader({
+    fetchUsage: (providerId, signal) =>
+      new Promise<UsageSnapshot>((resolve, reject) => {
+        requests.push({
+          providerId,
+          signal,
+          reject,
+          resolve: () =>
+            resolve(
+              normalizeUsage(
+                healthyResponse(),
+                { id: null, name: null },
+                new Date(),
+                providerId,
+              ),
+            ),
+        });
+      }),
+    onUsage: (usage) => shown.push(...usage.providers.map(({ id }) => id)),
+    onChange: () => (changes += 1),
+    now: () => clock.now,
+  });
+  return { loader, requests, shown, clock, changes: () => changes };
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("shows a finished provider while the other one hangs", async () => {
+  const { loader, requests, shown } = makeLoader();
+  loader.load(SIDEBAR_PROVIDER_IDS);
+  assert.deepEqual(requests.map(({ providerId }) => providerId), ["claudeCode", "codex"]);
+
+  requests[1]!.resolve();
+  await settle();
+  assert.deepEqual(shown, ["codex"]);
+  assert.equal(loader.isLoading("codex"), false);
+  assert.equal(loader.isLoading("claudeCode"), true);
+
+  // A repeated refresh reuses the hanging request instead of stacking another.
+  loader.load(SIDEBAR_PROVIDER_IDS);
+  assert.deepEqual(
+    requests.map(({ providerId }) => providerId),
+    ["claudeCode", "codex", "codex"],
+  );
+});
+
+test("keeps errors and staleness per provider and clears them on retry", async () => {
+  const { loader, requests, shown, clock } = makeLoader();
+  loader.load(SIDEBAR_PROVIDER_IDS);
+  requests[0]!.reject(new Error("offline"));
+  requests[1]!.resolve();
+  await settle();
+  assert.deepEqual(shown, ["codex"]);
+  assert.equal(loader.error("claudeCode"), "offline");
+  assert.equal(loader.error("codex"), null);
+  assert.equal(loader.isStale("claudeCode", 60_000), true);
+  assert.equal(loader.isStale("codex", 60_000), false);
+  clock.now += 60_001;
+  assert.equal(loader.isStale("codex", 60_000), true);
+
+  loader.load(["claudeCode"]);
+  assert.equal(loader.error("claudeCode"), null);
+  requests[2]!.resolve();
+  await settle();
+  assert.deepEqual(shown, ["codex", "claudeCode"]);
+});
+
+test("aborts requests and ignores late answers after dispose", async () => {
+  const { loader, requests, shown, changes } = makeLoader();
+  loader.load(SIDEBAR_PROVIDER_IDS);
+  const before = changes();
+  loader.dispose();
+  assert.ok(requests.every(({ signal }) => signal.aborted));
+  requests[0]!.resolve();
+  requests[1]!.reject(new Error("aborted"));
+  await settle();
+  loader.load(SIDEBAR_PROVIDER_IDS);
+  assert.deepEqual(shown, []);
+  assert.equal(changes(), before);
+  assert.equal(requests.length, 2);
 });

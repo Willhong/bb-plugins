@@ -1,5 +1,7 @@
 import {
+  bbProviderId,
   normalizeUsage,
+  type ProviderId,
   type RawUsageResponse,
   type UsageSnapshot,
 } from "./usage.ts";
@@ -15,7 +17,11 @@ export interface UsageSdk {
     get(args: { hostId: string }): Promise<{ name: string }>;
   };
   system: {
-    usageLimits(args?: { hostId?: string }): Promise<RawUsageResponse>;
+    usageLimits(args?: {
+      hostId?: string;
+      /** bb releases that predate this filter ignore it and return everything. */
+      providerId?: string;
+    }): Promise<RawUsageResponse>;
   };
 }
 
@@ -48,19 +54,32 @@ async function resolveHostName(
   }
 }
 
+/**
+ * bb answers only after every provider it was asked about has answered, so name
+ * the one provider you need instead of waiting for all installed providers.
+ */
 export async function loadUsageSnapshot(
   sdk: UsageSdk,
   threadId: string | null,
   fetchedAt = new Date(),
+  providerId?: ProviderId,
 ): Promise<UsageSnapshot> {
   const hostId =
     threadId === null ? null : await resolveThreadHostId(sdk, threadId);
   const [response, hostName] = await Promise.all([
-    hostId === null
-      ? sdk.system.usageLimits()
-      : sdk.system.usageLimits({ hostId }),
+    sdk.system.usageLimits({
+      ...(hostId === null ? {} : { hostId }),
+      ...(providerId === undefined
+        ? {}
+        : { providerId: bbProviderId(providerId) }),
+    }),
     resolveHostName(sdk, hostId),
   ]);
 
-  return normalizeUsage(response, { id: hostId, name: hostName }, fetchedAt);
+  return normalizeUsage(
+    response,
+    { id: hostId, name: hostName },
+    fetchedAt,
+    providerId,
+  );
 }

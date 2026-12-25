@@ -53,7 +53,11 @@ export const usageRpcContract = defineRpcContract({
   },
   getUsage: {
     input: z
-      .object({ threadId: z.string().trim().min(1).nullable() })
+      .object({
+        threadId: z.string().trim().min(1).nullable(),
+        /** Loads only this provider. Omit it to load every known provider. */
+        providerId: z.enum(SIDEBAR_PROVIDER_IDS).optional(),
+      })
       .strict(),
     output: z
       .object({
@@ -92,8 +96,8 @@ export default function plugin(bb: BbPluginApi) {
         enabledProviderIds: enabledSidebarProviderIds(await settings.get()),
       };
     },
-    getUsage({ threadId }) {
-      return loadUsageSnapshot(bb.sdk, threadId);
+    getUsage({ threadId, providerId }) {
+      return loadUsageSnapshot(bb.sdk, threadId, new Date(), providerId);
     },
   });
 }
