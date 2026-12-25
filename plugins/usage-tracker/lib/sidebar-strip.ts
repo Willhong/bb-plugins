@@ -467,10 +467,10 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
     () => loader.load(enabledProviderIds),
     AUTO_REFRESH_MS,
   );
-  const preferencesRefreshInterval = window.setInterval(
-    () => void syncPreferences(),
-    PREFERENCES_REFRESH_MS,
-  );
+  const preferencesRefreshInterval = window.setInterval(() => {
+    // Becoming visible syncs right away, so a hidden window need not poll.
+    if (!document.hidden) void syncPreferences();
+  }, PREFERENCES_REFRESH_MS);
   const refreshIfStale = (): void => {
     void syncPreferences();
     loader.load(
