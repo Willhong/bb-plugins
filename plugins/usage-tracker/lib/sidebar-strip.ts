@@ -13,17 +13,40 @@ import {
 import { providerMark } from "./provider-marks.ts";
 import {
   mergeLastKnownWindows,
+  primaryUsageWindow,
+  sidebarUsageCompactSummary,
   sidebarUsagePrimarySummary,
   sidebarUsageSummary,
   sidebarUsageWindows,
+  groupedLimitRows,
+  selectedUsageAccount,
+  accountUsage,
 } from "./sidebar-usage.ts";
 
 const ROOT_ATTRIBUTE = "data-usage-tracker-sidebar";
 const CACHE_KEY = "bb:usage-tracker:sidebar:last-known";
 const PREFERENCES_CACHE_KEY = "bb:usage-tracker:sidebar:enabled-providers";
+const ACCOUNT_CACHE_KEY = "bb:usage-tracker:sidebar:selected-accounts";
 const AUTO_REFRESH_MS = 5 * 60_000;
-const PREFERENCES_REFRESH_MS = 5_000;
+const PREFERENCES_REFRESH_MS = 60_000;
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+
+function readSelectedAccounts(): Map<string, string> {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(ACCOUNT_CACHE_KEY) ?? "null");
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return new Map();
+    return new Map(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+  } catch { return new Map(); }
+}
+
+function rememberSelectedAccounts(accounts: Map<string, string>): void {
+  try { localStorage.setItem(ACCOUNT_CACHE_KEY, JSON.stringify(Object.fromEntries(accounts))); }
+  catch { /* The in-memory choice still works without browser storage. */ }
+}
+
+function accountSourceKey(provider: ProviderUsage): string {
+  return `${provider.id}:${provider.source ?? "local"}`;
+}
 
 interface RpcEnvelope<T> {
   ok: boolean;
@@ -92,9 +115,15 @@ function closeGlyph(): SVGSVGElement {
 }
 
 function emptyProvider(providerId: SidebarProviderId): ProviderUsage {
+  const name =
+    providerId === "codex"
+      ? "Codex"
+      : providerId === "antigravity"
+        ? "Antigravity"
+        : "Claude Code";
   return {
     id: providerId,
-    name: providerId === "codex" ? "Codex" : "Claude Code",
+    name,
     status: "error",
     accountEmail: null,
     planLabel: null,
@@ -178,6 +207,8 @@ function progressRail(window: UsageWindow | null): HTMLSpanElement {
   const rail = element("span", "usage-tracker-sidebar__rail");
   const fill = element("span", "usage-tracker-sidebar__fill");
   fill.style.width = `${window?.barPercent ?? 0}%`;
+  const percent = window?.usedPercent ?? 0;
+  fill.dataset.level = percent >= 95 ? "danger" : percent >= 80 ? "warning" : "normal";
   if (window === null) rail.dataset.empty = "true";
   rail.append(fill);
   return rail;
@@ -186,11 +217,12 @@ function progressRail(window: UsageWindow | null): HTMLSpanElement {
 function detailWindowRow(
   label: string,
   window: UsageWindow | null,
+  showPercent = true,
 ): HTMLDivElement {
   const row = element("div", "usage-tracker-sidebar__window");
   const heading = element("div", "usage-tracker-sidebar__window-heading");
-  heading.append(
-    element("span", undefined, label),
+  heading.append(element("span", undefined, label));
+  if (showPercent) heading.append(
     element(
       "strong",
       undefined,
@@ -211,6 +243,8 @@ function detailWindowRow(
 function detailsCard(
   provider: ProviderUsage,
   onClose: () => void,
+  selectedAccountId: string | null = null,
+  onSelectAccount?: (id: string) => void,
 ): HTMLDivElement {
   const pair = sidebarUsageWindows(provider);
   const card = element("div", "usage-tracker-sidebar__details");
@@ -223,15 +257,17 @@ function detailsCard(
   mark.dataset.provider = provider.id;
   mark.append(providerGlyph(provider.id as SidebarProviderId));
   const title = element("div");
+  const subtitle =
+    provider.status === "ok"
+      ? provider.accounts !== undefined
+        ? `${provider.accounts.length} accounts · OAuth proxy`
+        : provider.planLabel && provider.accountEmail
+          ? `${provider.planLabel} · ${provider.accountEmail}`
+          : provider.planLabel ?? "Subscription usage"
+      : providerStatusLabel(provider.status);
   title.append(
     element("strong", undefined, provider.name),
-    element(
-      "span",
-      undefined,
-      provider.status === "ok"
-        ? "Subscription usage"
-        : providerStatusLabel(provider.status),
-    ),
+    element("span", undefined, subtitle),
   );
   identity.append(mark, title);
 
@@ -243,19 +279,53 @@ function detailsCard(
   header.append(identity, close);
 
   const windows = element("div", "usage-tracker-sidebar__windows");
-  windows.append(
-    detailWindowRow("5-hour limit", pair.fiveHour),
-    detailWindowRow("Weekly limit", pair.weekly),
-  );
+  if (provider.accounts !== undefined) {
+    windows.dataset.accounts = "true";
+    if (provider.accounts.length === 0) windows.append(element("p", "usage-tracker-sidebar__message", "No enabled accounts. Check the proxy connection and refresh usage."));
+    for (const account of provider.accounts) {
+      const view = accountUsage(provider, account);
+      const button = element("button", "usage-tracker-sidebar__account");
+      button.type = "button";
+      button.dataset.account = account.id;
+      button.dataset.status = account.status;
+      button.setAttribute("aria-pressed", String(account.id === selectedAccountId));
+      button.setAttribute("aria-label", `Display ${account.name} usage · ${sidebarUsageSummary(view)}`);
+      const identity = element("span", "usage-tracker-sidebar__account-title");
+      identity.append(element("strong", undefined, account.accountEmail?.split("@")[0] ?? account.name));
+      const percent = element("strong", "usage-tracker-sidebar__account-percent", sidebarUsagePrimarySummary(view));
+      const pair = sidebarUsageWindows(view);
+      percent.dataset.limitReached = String(((pair.fiveHour ?? pair.weekly)?.usedPercent ?? 0) >= 100);
+      button.append(identity, percent);
+      if (account.accountEmail) button.append(element("span", "usage-tracker-sidebar__account-email", account.accountEmail));
+      for (const window of account.windows) button.append(detailWindowRow(window.label, window, account.windows.length > 1));
+      if (account.message) button.append(element("span", "usage-tracker-sidebar__account-error", account.message));
+      button.addEventListener("click", () => onSelectAccount?.(account.id));
+      windows.append(button);
+    }
+  } else if (provider.source === "local:antigravity" && provider.windows.length > 0) {
+    windows.dataset.proxy = "true";
+    for (const row of groupedLimitRows(provider.windows)) windows.append(detailWindowRow(row.label, row.window));
+  } else if (provider.source?.startsWith("cliproxy:") && provider.windows.length > 0) {
+    windows.dataset.proxy = "true";
+    for (const window of provider.windows) windows.append(detailWindowRow(window.label, window));
+  } else if (provider.id === "antigravity") {
+    windows.dataset.proxy = "true";
+    windows.append(detailWindowRow("Quota", null));
+  } else {
+    windows.append(
+      detailWindowRow("5-hour limit", pair.fiveHour),
+      detailWindowRow("Weekly limit", pair.weekly),
+    );
+  }
   card.append(header, windows);
 
-  if (provider.status !== "ok" && provider.message !== null) {
+  if (provider.message !== null) {
     const message = element(
       "p",
       "usage-tracker-sidebar__message",
       provider.message,
     );
-    if (provider.windows.length > 0) message.prepend("Last known values · ");
+    if (provider.status !== "ok" && provider.windows.length > 0 && !provider.source) message.prepend("Last known values · ");
     card.append(message);
   }
 
@@ -275,9 +345,11 @@ function visibleSidebarFooterMenu(): HTMLElement | null {
 
 export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
   let root: HTMLLIElement | null = null;
+  let overlay: HTMLDivElement | null = null;
   let snapshot = readCachedSnapshot();
   let enabledProviderIds = readCachedProviderIds();
   let selectedProviderId: SidebarProviderId | null = null;
+  const selectedAccounts = readSelectedAccounts();
   let isLoading = false;
   let isLoadingPreferences = false;
   let lastError: string | null = null;
@@ -291,8 +363,49 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
     snapshot?.providers.find((provider) => provider.id === providerId) ??
     emptyProvider(providerId);
 
+  const selectedAccountFor = (provider: ProviderUsage) =>
+    selectedUsageAccount(provider, selectedAccounts.get(accountSourceKey(provider)));
+
+  const focusTrigger = (providerId: SidebarProviderId): void => {
+    root?.querySelector<HTMLButtonElement>(`button[data-provider="${providerId}"]`)?.focus({ preventScroll: true });
+  };
+
+  const focusAccount = (id?: string): void => {
+    const buttons = Array.from(overlay?.querySelectorAll<HTMLButtonElement>("button[data-account]") ?? []);
+    (buttons.find((button) => button.dataset.account === id) ?? buttons[0])?.focus({ preventScroll: true });
+  };
+
+  const closeDetails = (restoreFocus: boolean): void => {
+    const previousProvider = selectedProviderId;
+    selectedProviderId = null;
+    render();
+    if (restoreFocus && previousProvider) focusTrigger(previousProvider);
+  };
+
+  const positionOverlay = (): void => {
+    if (root === null || overlay === null) return;
+    const anchor = root.getBoundingClientRect();
+    const bounds = overlay.getBoundingClientRect();
+    const edge = 8;
+    const left = Math.max(edge, Math.min(anchor.right - bounds.width, window.innerWidth - bounds.width - edge));
+    const top = Math.max(edge, Math.min(anchor.top - bounds.height - 6, window.innerHeight - bounds.height - edge));
+    overlay.style.left = `${left}px`;
+    overlay.style.top = `${top}px`;
+  };
+
+  const resizeObserver = typeof ResizeObserver === "undefined"
+    ? null
+    : new ResizeObserver(positionOverlay);
+
   const render = (): void => {
+    const active = document.activeElement instanceof window.HTMLElement ? document.activeElement : null;
+    const focusedAccount = active && overlay?.contains(active) ? active.dataset.account : undefined;
+    const focusedProvider = active && root?.contains(active) ? active.dataset.provider as SidebarProviderId | undefined : undefined;
+    overlay?.remove();
+    overlay = null;
+    resizeObserver?.disconnect();
     if (root === null) return;
+    if (root.parentElement !== null) resizeObserver?.observe(root.parentElement);
     root.dataset.providerCount = String(enabledProviderIds.length);
     root.hidden = enabledProviderIds.length === 0;
     if (enabledProviderIds.length === 0) {
@@ -301,47 +414,56 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
     }
     const content: Node[] = [];
 
-    if (selectedProviderId !== null) {
-      content.push(
-        detailsCard(providerFor(selectedProviderId), () => {
-          selectedProviderId = null;
-          render();
-        }),
-      );
-    }
-
     const strip = element("div", "usage-tracker-sidebar__strip");
     strip.dataset.providerCount = String(enabledProviderIds.length);
     strip.setAttribute("role", "group");
     strip.setAttribute("aria-label", "Agent usage limits");
 
     for (const providerId of enabledProviderIds) {
-      const provider = providerFor(providerId);
+      const parent = providerFor(providerId);
+      const account = selectedAccountFor(parent);
+      if (account) {
+        const key = accountSourceKey(parent);
+        if (selectedAccounts.get(key) !== account.id) {
+          selectedAccounts.set(key, account.id);
+          rememberSelectedAccounts(selectedAccounts);
+        }
+      }
+      const provider = account ? accountUsage(parent, account) : parent;
+      const switcher = parent.accounts !== undefined;
       const pair = sidebarUsageWindows(provider);
       const button = element("button", "usage-tracker-sidebar__provider");
       button.type = "button";
       button.dataset.provider = providerId;
       button.dataset.status = provider.status;
+      if (switcher) button.setAttribute("aria-haspopup", "dialog");
       button.setAttribute(
         "aria-expanded",
         String(selectedProviderId === providerId),
       );
-      button.setAttribute("aria-label", `${provider.name}: ${sidebarUsageSummary(provider)}`);
-      button.title = `${provider.name} · ${sidebarUsageSummary(provider)} · Click for 5-hour and weekly details`;
+      const identity = account ? ` · ${account.name}` : "";
+      const detailHint =
+        pair.fiveHour !== null
+          ? "Click for 5-hour and weekly details"
+          : "Click for weekly details";
+      button.setAttribute("aria-label", `${provider.name}${identity}: ${sidebarUsageSummary(provider)}${switcher ? " · Select displayed account" : ""}`);
+      button.title = `${provider.name}${identity} · ${sidebarUsageSummary(provider)} · ${switcher ? "Select displayed account" : detailHint}`;
 
       const mark = element("span", "usage-tracker-sidebar__mark");
       mark.append(providerGlyph(providerId));
-      const primaryWindow = pair.fiveHour ?? pair.weekly;
+      const primaryWindow = primaryUsageWindow(provider);
       const reading = element(
         "span",
         "usage-tracker-sidebar__reading",
-        isLoading && snapshot === null ? "…" : sidebarUsagePrimarySummary(provider),
+        isLoading && snapshot === null ? "…" : sidebarUsageCompactSummary(provider),
       );
       button.append(mark, progressRail(primaryWindow), reading);
       button.addEventListener("click", () => {
         selectedProviderId =
           selectedProviderId === providerId ? null : providerId;
         render();
+        if (selectedProviderId && switcher) focusAccount(account?.id);
+        else focusTrigger(providerId);
       });
       strip.append(button);
     }
@@ -357,10 +479,27 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
     );
     refresh.title = lastError ?? "Refresh agent usage";
     refresh.append(refreshGlyph());
-    refresh.addEventListener("click", () => void load());
+    refresh.addEventListener("click", () => void load(true));
     strip.append(refresh);
     content.push(strip);
     root.replaceChildren(...content);
+    if (selectedProviderId !== null) {
+      overlay = element("div", "usage-tracker-sidebar__overlay");
+      overlay.setAttribute("data-bb-plugin", "usage-tracker");
+      overlay.setAttribute("data-bb-plugin-root", "");
+      const parent = providerFor(selectedProviderId);
+      overlay.append(detailsCard(parent, () => closeDetails(true), selectedAccountFor(parent)?.id ?? null, (id) => {
+        selectedAccounts.set(accountSourceKey(parent), id);
+        rememberSelectedAccounts(selectedAccounts);
+        render();
+        focusAccount(id);
+      }));
+      document.body.append(overlay);
+      positionOverlay();
+      resizeObserver?.observe(overlay);
+    }
+    if (focusedAccount) focusAccount(focusedAccount);
+    else if (focusedProvider) focusTrigger(focusedProvider);
   };
 
   const ensureMounted = (): void => {
@@ -369,9 +508,13 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
     if (footerMenu === null) {
       root?.remove();
       root = null;
+      render();
       return;
     }
-    if (root !== null && root.parentElement === footerMenu) return;
+    if (root !== null && root.parentElement === footerMenu) {
+      positionOverlay();
+      return;
+    }
     root?.remove();
     root = element("li", "usage-tracker-sidebar");
     root.setAttribute(ROOT_ATTRIBUTE, "");
@@ -381,14 +524,14 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
   };
 
   const scheduleEnsureMounted = (): void => {
-    if (ensureFrame !== null || disposed) return;
+    if (ensureFrame !== null || disposed || (root !== null && root.isConnected)) return;
     ensureFrame = requestAnimationFrame(() => {
       ensureFrame = null;
       ensureMounted();
     });
   };
 
-  const load = async (): Promise<void> => {
+  const load = async (force = false): Promise<void> => {
     if (isLoading || disposed) return;
     isLoading = true;
     lastError = null;
@@ -403,7 +546,7 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ threadId: null }),
+          body: JSON.stringify(force ? { threadId: null, force: true } : { threadId: null }),
           credentials: "same-origin",
           signal: requestController.signal,
         },
@@ -496,6 +639,8 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
     if (Date.now() - lastLoadedAt > 60_000) void load();
   };
   window.addEventListener("focus", refreshIfStale, { signal });
+  window.addEventListener("resize", positionOverlay, { signal });
+  document.addEventListener("scroll", positionOverlay, { signal, capture: true });
   document.addEventListener(
     "visibilitychange",
     () => {
@@ -510,7 +655,8 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
         selectedProviderId !== null &&
         root !== null &&
         event.target instanceof Node &&
-        !root.contains(event.target)
+        !root.contains(event.target) &&
+        !overlay?.contains(event.target)
       ) {
         selectedProviderId = null;
         render();
@@ -522,8 +668,7 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
     "keydown",
     (event) => {
       if (event.key === "Escape" && selectedProviderId !== null) {
-        selectedProviderId = null;
-        render();
+        closeDetails(true);
       }
     },
     { signal },
@@ -533,6 +678,7 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
     if (disposed) return;
     disposed = true;
     observer.disconnect();
+    resizeObserver?.disconnect();
     if (ensureFrame !== null) cancelAnimationFrame(ensureFrame);
     window.clearInterval(refreshInterval);
     window.clearInterval(preferencesRefreshInterval);
@@ -540,5 +686,7 @@ export function mountSidebarUsageStrip(signal: AbortSignal): () => void {
     preferencesRequestController?.abort();
     root?.remove();
     root = null;
+    overlay?.remove();
+    overlay = null;
   };
 }

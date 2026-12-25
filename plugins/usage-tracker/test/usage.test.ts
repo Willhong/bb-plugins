@@ -76,19 +76,23 @@ function makeSdk(overrides: Partial<UsageSdk> = {}): UsageSdk {
 
 test("enables sidebar providers independently in display order", () => {
   assert.deepEqual(
-    enabledSidebarProviderIds({ enableClaudeCode: true, enableCodex: true }),
-    ["claudeCode", "codex"],
+    enabledSidebarProviderIds({ enableClaudeCode: true, enableCodex: true, enableAntigravity: true }),
+    ["claudeCode", "codex", "antigravity"],
   );
   assert.deepEqual(
-    enabledSidebarProviderIds({ enableClaudeCode: true, enableCodex: false }),
+    enabledSidebarProviderIds({ enableClaudeCode: true, enableCodex: false, enableAntigravity: false }),
     ["claudeCode"],
   );
   assert.deepEqual(
-    enabledSidebarProviderIds({ enableClaudeCode: false, enableCodex: true }),
+    enabledSidebarProviderIds({ enableClaudeCode: false, enableCodex: true, enableAntigravity: false }),
     ["codex"],
   );
   assert.deepEqual(
-    enabledSidebarProviderIds({ enableClaudeCode: false, enableCodex: false }),
+    enabledSidebarProviderIds({ enableClaudeCode: false, enableCodex: false, enableAntigravity: true }),
+    ["antigravity"],
+  );
+  assert.deepEqual(
+    enabledSidebarProviderIds({ enableClaudeCode: false, enableCodex: false, enableAntigravity: false }),
     [],
   );
 });
@@ -153,8 +157,9 @@ test("clamps progress geometry and rejects non-finite values", () => {
   assert.throws(() => clampPercent(Number.NaN), /finite/);
 
   const response = healthyResponse();
-  if (response.codex.status !== "ok") assert.fail("codex fixture must be healthy");
-  response.codex.windows[0]!.usedPercent = Number.POSITIVE_INFINITY;
+  const codex = response.codex;
+  if (codex?.status !== "ok") assert.fail("codex fixture must be healthy");
+  codex.windows[0]!.usedPercent = Number.POSITIVE_INFINITY;
   assert.throws(
     () => normalizeUsage(response, { id: null, name: null }),
     /finite/,
@@ -322,4 +327,20 @@ test("propagates thread and request-level usage failures", async () => {
     },
   });
   await assert.rejects(() => loadUsageSnapshot(usageFailure, "thr_1"), /usage unavailable/);
+});
+
+test("proxy summary uses the highest reported window and never mixes old local/account readings", () => {
+  const local = normalizeUsage(healthyResponse(), { id: null, name: null }).providers[0]!;
+  const proxy = {
+    ...local, source: "cliproxy:http://proxy", windows: [
+      { ...local.windows[0]!, label: "one · Weekly limit", usedPercent: 14, barPercent: 14 },
+      { ...local.windows[0]!, label: "two · Weekly limit", usedPercent: 2, barPercent: 2 },
+    ],
+  };
+  assert.equal(sidebarUsagePrimarySummary(proxy), "14%");
+  assert.equal(sidebarUsageWindows(proxy).fiveHour, null);
+  assert.deepEqual(mergeLastKnownWindows(proxy, local), proxy);
+  const failed = { ...proxy, status: "error" as const, windows: [] };
+  assert.deepEqual(mergeLastKnownWindows(failed, proxy).windows, []);
+  assert.deepEqual(mergeLastKnownWindows({ ...local, windows: [] }, proxy).windows, []);
 });

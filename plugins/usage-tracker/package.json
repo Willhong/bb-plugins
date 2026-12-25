@@ -67,10 +67,12 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
-    "@get-bb/plugin-sdk": "0.4.6",
+    "@get-bb/plugin-sdk": "0.6.79",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "bb-app": "^0.38.0",
+    "jsdom": "^29.1.1",
     "typescript": "^5.7.0"
   },
   "scripts": {
