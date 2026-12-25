@@ -31,48 +31,6 @@ function isWeeklyLabel(label: string): boolean {
   );
 }
 
-export interface LimitRow {
-  label: string;
-  window: UsageWindow | null;
-}
-
-/**
- * Lists every quota group's reported limits, 5-hour before Weekly. Antigravity
- * now reports weekly limits only, so a kind the provider did not report
- * renders no row instead of a "No limit reported" placeholder. Labels look
- * like "Gemini · Weekly"; windows that are neither 5-hour nor weekly are
- * kept as their own row.
- */
-export function groupedLimitRows(windows: readonly UsageWindow[]): LimitRow[] {
-  const groups = new Map<string, { fiveHour: UsageWindow | null; weekly: UsageWindow | null }>();
-  const order: Array<{ group: string } | { other: UsageWindow }> = [];
-  for (const window of windows) {
-    const separator = window.label.lastIndexOf(" · ");
-    const group = separator === -1 ? "" : window.label.slice(0, separator);
-    const kind = isFiveHourLabel(window.label) ? "fiveHour" : isWeeklyLabel(window.label) ? "weekly" : null;
-    if (kind === null) {
-      order.push({ other: window });
-      continue;
-    }
-    let entry = groups.get(group);
-    if (entry === undefined) {
-      entry = { fiveHour: null, weekly: null };
-      groups.set(group, entry);
-      order.push({ group });
-    }
-    if (entry[kind] === null || window.usedPercent > entry[kind].usedPercent) entry[kind] = window;
-  }
-  return order.flatMap((item): LimitRow[] => {
-    if ("other" in item) return [{ label: item.other.label, window: item.other }];
-    const entry = groups.get(item.group)!;
-    const prefix = item.group ? `${item.group} · ` : "";
-    const rows: LimitRow[] = [];
-    if (entry.fiveHour !== null) rows.push({ label: `${prefix}5-hour`, window: entry.fiveHour });
-    if (entry.weekly !== null) rows.push({ label: `${prefix}Weekly`, window: entry.weekly });
-    return rows;
-  });
-}
-
 export function sidebarUsageWindows(
   provider: ProviderUsage,
 ): SidebarUsageWindows {

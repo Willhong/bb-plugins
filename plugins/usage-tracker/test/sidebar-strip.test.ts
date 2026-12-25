@@ -36,6 +36,14 @@ test("usage details escape the clipped footer and clean up after provider change
             { label: "one@example.com (prolite) · Codex · Weekly limit", usedPercent: 14, barPercent: 14, resetsAt: null, cost: null },
             { label: "two@example.com (pro) · Codex · Weekly limit", usedPercent: 2, barPercent: 2, resetsAt: null, cost: null },
           ],
+          accounts: [
+            { id: "one", name: "one@example.com", accountEmail: "one@example.com", planLabel: "prolite", status: "ok", message: null, windows: [
+              { label: "Codex · Weekly limit", usedPercent: 14, barPercent: 14, resetsAt: null, cost: null },
+            ] },
+            { id: "two", name: "two@example.com", accountEmail: "two@example.com", planLabel: "pro", status: "ok", message: null, windows: [
+              { label: "Codex · Weekly limit", usedPercent: 2, barPercent: 2, resetsAt: null, cost: null },
+            ] },
+          ],
         }] } }),
     }),
   });
@@ -62,8 +70,8 @@ test("usage details escape the clipped footer and clean up after provider change
     assert.equal(dom.window.document.querySelectorAll('[role="dialog"]').length, 1);
     assert.equal(dom.window.document.querySelector('[role="dialog"]')?.getAttribute("aria-label"), "Codex usage limits");
     const proxyDialog = dom.window.document.querySelector('[role="dialog"]')!;
-    assert.match(proxyDialog.textContent!, /one@example.com.*14%.*two@example.com.*2%/);
-    assert.equal(proxyDialog.querySelectorAll('[data-proxy="true"] .usage-tracker-sidebar__window').length, 2);
+    assert.match(proxyDialog.textContent!, /14%one@example.com.*2%two@example.com/);
+    assert.equal(proxyDialog.querySelectorAll('[data-accounts="true"] .usage-tracker-sidebar__window').length, 2);
     assert.match(proxyDialog.textContent!, /Highest reported usage/);
     assert.match(button("codex").textContent!, /14%/);
     dom.window.document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));

@@ -18,7 +18,6 @@ import {
   sidebarUsagePrimarySummary,
   sidebarUsageSummary,
   sidebarUsageWindows,
-  groupedLimitRows,
   selectedUsageAccount,
   accountUsage,
 } from "./sidebar-usage.ts";
@@ -274,7 +273,6 @@ function detailsCard(
       const button = element("button", "usage-tracker-sidebar__account");
       button.type = "button";
       button.dataset.account = account.id;
-      button.dataset.status = account.status;
       button.setAttribute("aria-pressed", String(account.id === selectedAccountId));
       button.setAttribute("aria-label", `Display ${account.name} usage · ${sidebarUsageSummary(view)}`);
       const identity = element("span", "usage-tracker-sidebar__account-title");
@@ -290,9 +288,6 @@ function detailsCard(
       windows.append(button);
     }
   } else if (provider.source === "local:antigravity" && provider.windows.length > 0) {
-    windows.dataset.proxy = "true";
-    for (const row of groupedLimitRows(provider.windows)) windows.append(detailWindowRow(row.label, row.window));
-  } else if (provider.source?.startsWith("cliproxy:") && provider.windows.length > 0) {
     windows.dataset.proxy = "true";
     for (const window of provider.windows) windows.append(detailWindowRow(window.label, window));
   } else if (provider.id === "antigravity") {
