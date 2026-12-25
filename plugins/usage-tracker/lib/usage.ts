@@ -1,4 +1,4 @@
-export const PROVIDER_IDS = ["codex", "claudeCode", "cursor"] as const;
+export const PROVIDER_IDS = ["codex", "claudeCode", "antigravity", "cursor"] as const;
 
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 export type ProviderStatus =
@@ -57,7 +57,19 @@ export interface UsageWindow {
   cost: UsageCost | null;
 }
 
+export interface UsageAccount {
+  id: string;
+  name: string;
+  accountEmail: string | null;
+  planLabel: string | null;
+  status: "ok" | "error";
+  message: string | null;
+  windows: UsageWindow[];
+}
+
 export interface ProviderUsage {
+  accounts?: UsageAccount[];
+  source?: string;
   id: ProviderId;
   name: string;
   status: ProviderStatus;

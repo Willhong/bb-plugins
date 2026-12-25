@@ -23,6 +23,7 @@ usage reading, without adding a navigation item or a separate plugin page.
 ## Features
 
 - Shows Codex and Claude Code subscription usage in BB's sidebar footer.
+- Marks usage bars amber from 80% and red from 95%, matching the earlier Usage Limit indicator.
 - Lets you show or hide Codex and Claude Code independently; the strip
   compacts for one provider and disappears when both are disabled.
 - Expands either provider to show its five-hour and weekly percentages.
@@ -57,6 +58,40 @@ claude
 If a CLI is missing, signed out, or expired, expand that provider in the strip
 to see the recovery instruction reported by BB.
 
+### Codex OAuth through CLIProxyAPI
+
+When Codex authentication lives in CLIProxyAPI rather than the local CLI,
+set **Codex OAuth proxy URL** to the server root URL. The proxy must support
+the v8 management API (`/v8/management/credentials` and
+`/v8/management/requests/api-call`). Set **Proxy management key** to its
+management key, or **Proxy credentials file** to an absolute path on the BB
+server to a JSON file containing `managementKey`. The management key is
+different from the inference client API key and is never sent to the browser.
+
+For a local proxy using an existing credentials file:
+
+```sh
+bb plugin config usage-tracker set proxyCredentialsFile /absolute/path/to/secrets.json
+bb plugin config usage-tracker set codexProxyUrl http://127.0.0.1:18318
+```
+
+Claude Code and Codex use the same compact footer: provider icon, progress bar,
+and usage percentage. Plan names, account-count badges and disclosure arrows
+are not displayed. Open Codex to select the account whose usage is shown; the
+list identifies accounts by email and shows their quota windows and reset times.
+The selected email is also available in the footer tooltip.
+
+The browser remembers the selected account per proxy across reloads and usage
+refreshes. Account ordering does not change the choice. If the account is
+removed, the first remaining account is displayed. A selected account that
+fails to load remains selected and displays unavailable instead of another
+account's cached reading. Empty pools display no account. All account selection
+is display-only; it does not change OAuth credentials or proxy conversation
+routing. Window duration determines five-hour, weekly, and other periods.
+
+Clear **Codex OAuth proxy URL** to return to local Codex usage. Claude Code
+continues to use BB's local usage data.
+
 ## Use
 
 The collapsed strip is designed for quick scanning:
@@ -88,10 +123,12 @@ bb plugin remove usage-tracker
 
 ## Data and privacy
 
-The plugin reads BB's local `system.usageLimits` data and does not ask for or
-store provider credentials. Its only persistent browser data is the last
-successful usage snapshot in local storage, used to keep useful values visible
-during a temporary provider or network failure.
+The plugin reads BB's local `system.usageLimits` data by default. Optional
+CLIProxyAPI integration uses a server-side management key to request quota
+observations. OAuth access and refresh tokens stay in the proxy; this plugin
+does not import them or perform OAuth refresh. The browser stores the last usage snapshot, provider visibility, and selected
+account identifiers in local storage. OAuth and management credentials are
+never included in these browser caches.
 
 Usage Tracker runs as a trusted BB frontend content script. Install plugins
 only from sources you trust.

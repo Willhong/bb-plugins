@@ -25,10 +25,11 @@ import {
 } from "../lib/sidebar-usage.ts";
 import {
   enabledSidebarProviderIds,
-  SIDEBAR_PROVIDER_IDS,
   type SidebarProviderId,
 } from "../lib/preferences.ts";
 import { createUsageLoader } from "../lib/usage-loader.ts";
+
+const BB_PROVIDER_IDS = ["claudeCode", "codex"] as const;
 
 function healthyResponse(): RawUsageResponse {
   return {
@@ -83,19 +84,23 @@ function makeSdk(overrides: Partial<UsageSdk> = {}): UsageSdk {
 
 test("enables sidebar providers independently in display order", () => {
   assert.deepEqual(
-    enabledSidebarProviderIds({ enableClaudeCode: true, enableCodex: true }),
-    ["claudeCode", "codex"],
+    enabledSidebarProviderIds({ enableClaudeCode: true, enableCodex: true, enableAntigravity: true }),
+    ["claudeCode", "codex", "antigravity"],
   );
   assert.deepEqual(
-    enabledSidebarProviderIds({ enableClaudeCode: true, enableCodex: false }),
+    enabledSidebarProviderIds({ enableClaudeCode: true, enableCodex: false, enableAntigravity: false }),
     ["claudeCode"],
   );
   assert.deepEqual(
-    enabledSidebarProviderIds({ enableClaudeCode: false, enableCodex: true }),
+    enabledSidebarProviderIds({ enableClaudeCode: false, enableCodex: true, enableAntigravity: false }),
     ["codex"],
   );
   assert.deepEqual(
-    enabledSidebarProviderIds({ enableClaudeCode: false, enableCodex: false }),
+    enabledSidebarProviderIds({ enableClaudeCode: false, enableCodex: false, enableAntigravity: true }),
+    ["antigravity"],
+  );
+  assert.deepEqual(
+    enabledSidebarProviderIds({ enableClaudeCode: false, enableCodex: false, enableAntigravity: false }),
     [],
   );
 });
@@ -160,8 +165,9 @@ test("clamps progress geometry and rejects non-finite values", () => {
   assert.throws(() => clampPercent(Number.NaN), /finite/);
 
   const response = healthyResponse();
-  if (response.codex?.status !== "ok") assert.fail("codex fixture must be healthy");
-  response.codex.windows[0]!.usedPercent = Number.POSITIVE_INFINITY;
+  const codex = response.codex;
+  if (codex?.status !== "ok") assert.fail("codex fixture must be healthy");
+  codex.windows[0]!.usedPercent = Number.POSITIVE_INFINITY;
   assert.throws(
     () => normalizeUsage(response, { id: null, name: null }),
     /finite/,
@@ -345,8 +351,8 @@ test("asks bb only for the requested provider and returns only that one", async 
   });
 
   const snapshots = await Promise.all(
-    SIDEBAR_PROVIDER_IDS.map((providerId) =>
-      loadUsageSnapshot(sdk, null, new Date(), providerId),
+    BB_PROVIDER_IDS.map((providerId) =>
+      loadUsageSnapshot(sdk, null, new Date(), undefined, undefined, providerId),
     ),
   );
   assert.deepEqual(calls, [{ providerId: "claude-code" }, { providerId: "codex" }]);
@@ -354,6 +360,33 @@ test("asks bb only for the requested provider and returns only that one", async 
     snapshots.map(({ providers }) => providers.map(({ id, status }) => [id, status])),
     [[["claudeCode", "expired"]], [["codex", "ok"]]],
   );
+});
+
+test("does not wait for bb when the reading comes from elsewhere", async () => {
+  const calls: unknown[] = [];
+  const sdk = makeSdk({
+    system: {
+      async usageLimits(args) {
+        calls.push(args);
+        return { "claude-code": { status: "expired" } };
+      },
+    },
+  });
+  const proxy = {
+    baseUrl: "http://proxy.test",
+    managementKey: "test-key",
+    fetch: (async () => Response.json({ files: [] })) as typeof fetch,
+  };
+  const antigravity = { tokenFile: "/nonexistent/antigravity-oauth-token" };
+  const load = async (providerId: SidebarProviderId) =>
+    (await loadUsageSnapshot(sdk, null, new Date(), proxy, antigravity, providerId))
+      .providers.map(({ id, source }) => [id, source]);
+
+  assert.deepEqual(await load("codex"), [["codex", "cliproxy:http://proxy.test"]]);
+  assert.deepEqual(await load("antigravity"), [["antigravity", "local:antigravity"]]);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await load("claudeCode"), [["claudeCode", "cliproxy:http://proxy.test"]]);
+  assert.deepEqual(calls, [{ providerId: "claude-code" }]);
 });
 
 test("picks the requested provider when an older bb returns all of them", async () => {
@@ -368,7 +401,7 @@ test("picks the requested provider when an older bb returns all of them", async 
       },
     },
   });
-  const snapshot = await loadUsageSnapshot(sdk, null, new Date(), "claudeCode");
+  const snapshot = await loadUsageSnapshot(sdk, null, new Date(), undefined, undefined, "claudeCode");
   assert.deepEqual(
     snapshot.providers.map(({ id, status }) => [id, status]),
     [["claudeCode", "expired"]],
@@ -436,9 +469,26 @@ function makeLoader() {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
+test("asks the server to skip its cache only for a forced refresh", async () => {
+  const forced: boolean[] = [];
+  const loader = createUsageLoader({
+    fetchUsage: async (_providerId, _signal, force) => {
+      forced.push(force);
+      return normalizeUsage(healthyResponse(), { id: null, name: null });
+    },
+    onUsage() {},
+    onChange() {},
+  });
+  loader.load(["codex"]);
+  await settle();
+  loader.load(["codex"], true);
+  await settle();
+  assert.deepEqual(forced, [false, true]);
+});
+
 test("shows a finished provider while the other one hangs", async () => {
   const { loader, requests, shown } = makeLoader();
-  loader.load(SIDEBAR_PROVIDER_IDS);
+  loader.load(BB_PROVIDER_IDS);
   assert.deepEqual(requests.map(({ providerId }) => providerId), ["claudeCode", "codex"]);
 
   requests[1]!.resolve();
@@ -448,7 +498,7 @@ test("shows a finished provider while the other one hangs", async () => {
   assert.equal(loader.isLoading("claudeCode"), true);
 
   // A repeated refresh reuses the hanging request instead of stacking another.
-  loader.load(SIDEBAR_PROVIDER_IDS);
+  loader.load(BB_PROVIDER_IDS);
   assert.deepEqual(
     requests.map(({ providerId }) => providerId),
     ["claudeCode", "codex", "codex"],
@@ -457,7 +507,7 @@ test("shows a finished provider while the other one hangs", async () => {
 
 test("keeps errors and staleness per provider and clears them on retry", async () => {
   const { loader, requests, shown, clock } = makeLoader();
-  loader.load(SIDEBAR_PROVIDER_IDS);
+  loader.load(BB_PROVIDER_IDS);
   requests[0]!.reject(new Error("offline"));
   requests[1]!.resolve();
   await settle();
@@ -478,15 +528,31 @@ test("keeps errors and staleness per provider and clears them on retry", async (
 
 test("aborts requests and ignores late answers after dispose", async () => {
   const { loader, requests, shown, changes } = makeLoader();
-  loader.load(SIDEBAR_PROVIDER_IDS);
+  loader.load(BB_PROVIDER_IDS);
   const before = changes();
   loader.dispose();
   assert.ok(requests.every(({ signal }) => signal.aborted));
   requests[0]!.resolve();
   requests[1]!.reject(new Error("aborted"));
   await settle();
-  loader.load(SIDEBAR_PROVIDER_IDS);
+  loader.load(BB_PROVIDER_IDS);
   assert.deepEqual(shown, []);
   assert.equal(changes(), before);
   assert.equal(requests.length, 2);
+});
+
+test("proxy summary uses the highest reported window and never mixes old local/account readings", () => {
+  const local = normalizeUsage(healthyResponse(), { id: null, name: null }).providers[0]!;
+  const proxy = {
+    ...local, source: "cliproxy:http://proxy", windows: [
+      { ...local.windows[0]!, label: "one · Weekly limit", usedPercent: 14, barPercent: 14 },
+      { ...local.windows[0]!, label: "two · Weekly limit", usedPercent: 2, barPercent: 2 },
+    ],
+  };
+  assert.equal(sidebarUsagePrimarySummary(proxy), "14%");
+  assert.equal(sidebarUsageWindows(proxy).fiveHour, null);
+  assert.deepEqual(mergeLastKnownWindows(proxy, local), proxy);
+  const failed = { ...proxy, status: "error" as const, windows: [] };
+  assert.deepEqual(mergeLastKnownWindows(failed, proxy).windows, []);
+  assert.deepEqual(mergeLastKnownWindows({ ...local, windows: [] }, proxy).windows, []);
 });

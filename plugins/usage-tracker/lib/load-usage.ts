@@ -5,6 +5,8 @@ import {
   type RawUsageResponse,
   type UsageSnapshot,
 } from "./usage.ts";
+import { loadAntigravityUsage, type AntigravityUsageOptions } from "./antigravity-usage.ts";
+import { loadProxyClaudeUsage, loadProxyCodexUsage, type ProxyUsageOptions } from "./proxy-usage.ts";
 
 export interface UsageSdk {
   threads: {
@@ -62,24 +64,51 @@ export async function loadUsageSnapshot(
   sdk: UsageSdk,
   threadId: string | null,
   fetchedAt = new Date(),
+  proxy?: ProxyUsageOptions,
+  antigravity?: AntigravityUsageOptions | false,
   providerId?: ProviderId,
 ): Promise<UsageSnapshot> {
   const hostId =
     threadId === null ? null : await resolveThreadHostId(sdk, threadId);
-  const [response, hostName] = await Promise.all([
-    sdk.system.usageLimits({
-      ...(hostId === null ? {} : { hostId }),
-      ...(providerId === undefined
-        ? {}
-        : { providerId: bbProviderId(providerId) }),
-    }),
+  const wants = (id: ProviderId) => providerId === undefined || providerId === id;
+  const usesProxy = Boolean(proxy?.baseUrl.trim());
+  // These two never show a bb reading, so do not wait for one.
+  const skipsLocal = providerId === "antigravity" || (providerId === "codex" && usesProxy);
+  const localUsage = async (): Promise<RawUsageResponse> => {
+    if (skipsLocal) return {};
+    try {
+      return await sdk.system.usageLimits({
+        ...(hostId === null ? {} : { hostId }),
+        ...(providerId === undefined ? {} : { providerId: bbProviderId(providerId) }),
+      });
+    } catch (error) {
+      if (!usesProxy) throw error;
+      const unavailable = { status: "error" as const, message: "Local provider usage could not be loaded." };
+      return { codex: unavailable, "claude-code": unavailable, "acp-cursor": unavailable };
+    }
+  };
+  const [response, hostName, proxyCodex, proxyClaude, antigravityUsage] = await Promise.all([
+    localUsage(),
     resolveHostName(sdk, hostId),
+    proxy && usesProxy && wants("codex") ? loadProxyCodexUsage(proxy, fetchedAt) : null,
+    proxy && usesProxy && wants("claudeCode") ? loadProxyClaudeUsage(proxy, fetchedAt) : null,
+    antigravity && wants("antigravity") ? loadAntigravityUsage(fetchedAt, antigravity) : null,
   ]);
 
-  return normalizeUsage(
-    response,
-    { id: hostId, name: hostName },
-    fetchedAt,
-    providerId,
-  );
+  const snapshot = normalizeUsage(response, { id: hostId, name: hostName }, fetchedAt, providerId);
+  if (proxyCodex !== null || proxyClaude !== null) {
+    snapshot.providers = snapshot.providers.map((provider) => {
+      if (provider.id === "codex" && proxyCodex !== null) return proxyCodex;
+      // Keep a healthy local Claude reading when the proxy has no usable Claude account.
+      if (provider.id === "claudeCode" && proxyClaude !== null
+        && (proxyClaude.accounts?.some((account) => account.status === "ok") || provider.status !== "ok")) {
+        return proxyClaude;
+      }
+      return provider;
+    });
+  }
+  if (antigravityUsage !== null) {
+    snapshot.providers.push(antigravityUsage);
+  }
+  return snapshot;
 }

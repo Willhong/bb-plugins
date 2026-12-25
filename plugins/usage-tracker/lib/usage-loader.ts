@@ -5,6 +5,7 @@ export interface UsageLoaderOptions {
   fetchUsage(
     providerId: SidebarProviderId,
     signal: AbortSignal,
+    force: boolean,
   ): Promise<UsageSnapshot>;
   onUsage(usage: UsageSnapshot): void;
   /** Called when loading or error state changes. */
@@ -14,7 +15,7 @@ export interface UsageLoaderOptions {
 
 export interface UsageLoader {
   /** Loads each provider on its own; one already in flight is not repeated. */
-  load(providerIds: readonly SidebarProviderId[]): void;
+  load(providerIds: readonly SidebarProviderId[], force?: boolean): void;
   isLoading(providerId: SidebarProviderId): boolean;
   error(providerId: SidebarProviderId): string | null;
   /** True when the last successful load is older than `maxAgeMs`. */
@@ -33,12 +34,15 @@ export function createUsageLoader({
   const loadedAt = new Map<SidebarProviderId, number>();
   let disposed = false;
 
-  const loadProvider = async (providerId: SidebarProviderId): Promise<void> => {
+  const loadProvider = async (
+    providerId: SidebarProviderId,
+    force: boolean,
+  ): Promise<void> => {
     const controller = new AbortController();
     requests.set(providerId, controller);
     errors.delete(providerId);
     try {
-      const usage = await fetchUsage(providerId, controller.signal);
+      const usage = await fetchUsage(providerId, controller.signal, force);
       if (disposed) return;
       onUsage(usage);
       loadedAt.set(providerId, now());
@@ -54,11 +58,11 @@ export function createUsageLoader({
   };
 
   return {
-    load(providerIds) {
+    load(providerIds, force = false) {
       if (disposed) return;
       const idle = providerIds.filter((providerId) => !requests.has(providerId));
       if (idle.length === 0) return;
-      for (const providerId of idle) void loadProvider(providerId);
+      for (const providerId of idle) void loadProvider(providerId, force);
       onChange();
     },
     isLoading: (providerId) => requests.has(providerId),

@@ -20,6 +20,8 @@ README.
 - Use the exact `@get-bb/plugin-sdk` version shipped by the pinned `bb-app`
   release in each plugin's `devDependencies`; do not restore vendored SDK
   declarations or SDK path aliases.
+- `evals/` tests agents against plugins, from failures seen in real sessions.
+  It is not a plugin or a workspace; see `evals/README.md`.
 
 ## Verification
 
