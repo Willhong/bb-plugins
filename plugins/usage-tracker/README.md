@@ -126,7 +126,16 @@ bb plugin remove usage-tracker
 The plugin reads BB's local `system.usageLimits` data by default. Optional
 CLIProxyAPI integration uses a server-side management key to request quota
 observations. OAuth access and refresh tokens stay in the proxy; this plugin
-does not import them or perform OAuth refresh. The browser stores the last usage snapshot, provider visibility, and selected
+does not import them or perform OAuth refresh.
+
+When Antigravity is enabled (the default), the BB server reads the OAuth token
+that `agy` saved in `~/.gemini/antigravity-cli/antigravity-oauth-token` or, if
+that file is missing, in the macOS keychain. It sends the token only to
+Google's Cloud Code API to fetch quotas, and runs `agy models` to renew an
+expired session. The plugin does not store the token. Turn off **Enable
+Antigravity** in the plugin settings to stop this.
+
+The browser stores the last usage snapshot, provider visibility, and selected
 account identifiers in local storage. OAuth and management credentials are
 never included in these browser caches.
 
