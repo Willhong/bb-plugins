@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { cases } from "../cases/index.mjs";
+import { blocksPng, cropProblem } from "../fixtures.mjs";
 import { readStream, summarize, table } from "../score.mjs";
 
 const line = (event) => JSON.stringify(event);
@@ -42,4 +46,13 @@ test("a session that never finished is not counted as a failure", () => {
   );
   assert.deepEqual(summary[0].base, { pass: 1, trials: 1, invalid: 1, seconds: 4, cost: 0.2 });
   assert.match(table(summary, ["base"]), /1\/1 \(\+1 invalid\) · 4s · \$0\.20/);
+});
+
+test("a crop is checked by what it shows, not only by its size", () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), "eval-crop-")), "out.png");
+  writeFileSync(file, blocksPng(320, 280));
+  assert.equal(cropProblem(file, { x: 0, y: 0, width: 320, height: 280 }, 1), null);
+  assert.match(cropProblem(file, { x: 0, y: 600, width: 320, height: 280 }, 1), /another part/);
+  assert.match(cropProblem(file, { x: 0, y: 0, width: 320, height: 300 }, 1), /320×280/);
+  assert.match(cropProblem(`${file}.missing`, { x: 0, y: 0, width: 320, height: 280 }, 1), /no image/);
 });

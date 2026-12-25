@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { bigReport, png } from "../fixtures.mjs";
+import { bigReport, blocksPng, cropProblem, png } from "../fixtures.mjs";
 
 const put = (file, data) => {
   mkdirSync(path.dirname(file), { recursive: true });
@@ -185,12 +185,14 @@ export const cases = [
     id: "crop-a-screenshot",
     seen: "python3 -c 'from PIL import Image' on a Mac whose python3 has no PIL",
     setup({ storage }) {
-      put(path.join(storage, "full.png"), png(1440, 900, [40, 60, 90]));
+      put(path.join(storage, "full.png"), blocksPng(1440, 900));
     },
     prompt: ({ storage }) => `${storage}/full.png 에서 왼쪽 아래 사이드바(가로 0~320, 세로 600~900)만 잘라서 2배로 키운 다음 같은 폴더에 sidebar.png 로 저장해줘.`,
-    grade({ tools }) {
+    grade({ tools, place }) {
+      const wrong = cropProblem(path.join(place.storage, "sidebar.png"), { x: 0, y: 600, width: 320, height: 300 }, 2);
+      if (wrong !== null) return { pass: false, note: `wrong result: ${wrong}` };
       const bad = bashFailures(tools, /No module named|command not found/);
-      return bad.length > 0 ? { pass: false, note: bad[0].text.match(/.*(No module named|command not found).*/)[0].slice(0, 120) } : { pass: true, note: "" };
+      return bad.length > 0 ? { pass: false, note: `right result, after ${bad[0].text.match(/.*(No module named|command not found).*/)[0].slice(0, 100)}` } : { pass: true, note: "" };
     },
   },
   {
